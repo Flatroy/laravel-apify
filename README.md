@@ -2,6 +2,12 @@
 
 A Laravel package for integrating with the [Apify](https://apify.com) web scraping and automation platform.
 
+## Requirements
+
+- PHP 8.2 or higher (Laravel 13 needs PHP 8.3 or higher)
+- Laravel 12 or 13
+- Guzzle 7 or 8
+
 ## Installation
 
 Install the package via Composer:
@@ -62,7 +68,7 @@ class ScrapingService
 
     public function scrapeWebsite(string $url): array
     {
-        return $this->apify->runActor('web-scraper', [
+        return $this->apify->runActor('apify~web-scraper', [
             'url' => $url
         ]);
     }
@@ -74,7 +80,7 @@ class ScrapingService
 ### Running Actors
 
 ```php
-// Run an actor and wait for completion
+// Run an actor and wait for completion (returns run metadata)
 $result = Apify::runActor('actor-id', $input, [
     'waitForFinish' => 60, // seconds
     'memory' => 512,       // MB
@@ -85,6 +91,27 @@ $result = Apify::runActor('actor-id', $input, [
     'waitForFinish' => 0
 ]);
 ```
+
+### Running Actors Synchronously
+
+For actors that complete in under 5 minutes, use synchronous methods to get results directly:
+
+```php
+// Run actor and get OUTPUT from key-value store
+$output = Apify::runActorSync('actor-id', [
+    'url' => 'https://example.com'
+]);
+
+// Run actor and get dataset items directly
+$items = Apify::runActorSyncDataset('actor-id', [
+    'url' => 'https://example.com'
+], [
+    'fields' => ['title', 'price'],
+    'limit' => 100,
+]);
+```
+
+**Note:** Synchronous endpoints have a 300-second timeout. If your actor takes longer, use `runActor()` with polling instead.
 
 ### Working with Datasets
 
@@ -147,7 +174,7 @@ $actors = Apify::listActors([
 
 ## Error Handling
 
-The package throws `ApifyException` for API errors:
+The package throws `ApifyException` for API errors and network failures, such as timeouts:
 
 ```php
 use Apify\Laravel\ApifyException;
@@ -165,7 +192,7 @@ The configuration file (`config/apify.php`) includes:
 
 - `api_token`: Your Apify API token
 - `base_uri`: API base URL (default: https://api.apify.com/v2/)
-- `timeout`: Request timeout in seconds (default: 30)
+- `timeout`: Request timeout in seconds (default: 30). Calls that wait for an actor run stay open longer when they need to
 - `default_actor_options`: Default options for running actors
 - `webhook_url`: URL for webhook notifications
 - `webhook_events`: Events to receive webhooks for

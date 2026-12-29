@@ -2,7 +2,7 @@
 
 use Apify\Laravel\ApifyClient;
 use Apify\Laravel\ApifyException;
-use GuzzleHttp\Exception\RequestException;
+use GuzzleHttp\Exception\ConnectException;
 use GuzzleHttp\Handler\MockHandler;
 use GuzzleHttp\HandlerStack;
 use GuzzleHttp\Psr7\Request;
@@ -67,14 +67,294 @@ describe('runActor', function () {
     });
 
     it('throws exception on api error', function () {
-        $this->mockHandler->append(new RequestException(
-            'API Error',
-            new Request('POST', 'acts/test-actor/runs'),
-            new Response(400, [], json_encode(['error' => 'Invalid input']))
-        ));
+        $this->mockHandler->append(new Response(400, [], json_encode(['error' => 'Invalid input'])));
 
         expect(fn () => $this->apifyClient->runActor('invalid-actor'))
             ->toThrow(ApifyException::class, 'Failed to run actor');
+    });
+
+    it('sends input as JSON body only without options', function () {
+        $this->mockHandler->append(new Response(200, [], json_encode([
+            'data' => ['id' => 'run-123'],
+        ])));
+
+        $input = ['url' => 'https://example.com', 'maxPages' => 10];
+        $options = ['waitForFinish' => 120, 'memory' => 1024];
+
+        $this->apifyClient->runActor('test-actor', $input, $options);
+
+        $lastRequest = $this->mockHandler->getLastRequest();
+        $body = json_decode($lastRequest->getBody()->getContents(), true);
+
+        expect($body)->toBe($input);
+        expect($body)->not->toHaveKey('waitForFinish');
+        expect($body)->not->toHaveKey('memory');
+    });
+
+    it('includes all supported options as query parameters', function () {
+        $this->mockHandler->append(new Response(200, [], json_encode([
+            'data' => ['id' => 'run-123'],
+        ])));
+
+        $options = [
+            'waitForFinish' => 120,
+            'timeout' => 300,
+            'memory' => 2048,
+            'build' => 'latest',
+            'maxItems' => 1000,
+            'maxTotalChargeUsd' => 5.0,
+        ];
+
+        $this->apifyClient->runActor('test-actor', [], $options);
+
+        $lastRequest = $this->mockHandler->getLastRequest();
+        $uri = $lastRequest->getUri();
+
+        parse_str($uri->getQuery(), $queryParams);
+
+        expect($queryParams['waitForFinish'])->toBe('120');
+        expect($queryParams['timeout'])->toBe('300');
+        expect($queryParams['memory'])->toBe('2048');
+        expect($queryParams['build'])->toBe('latest');
+        expect($queryParams['maxItems'])->toBe('1000');
+        expect($queryParams['maxTotalChargeUsd'])->toBe('5');
+    });
+
+    it('encodes webhooks as base64 JSON in query parameter', function () {
+        $this->mockHandler->append(new Response(200, [], json_encode([
+            'data' => ['id' => 'run-123'],
+        ])));
+
+        $webhooks = [
+            [
+                'eventTypes' => ['ACTOR.RUN.SUCCEEDED'],
+                'requestUrl' => 'https://myapp.com/webhook',
+            ],
+        ];
+
+        $this->apifyClient->runActor('test-actor', [], ['webhooks' => $webhooks]);
+
+        $lastRequest = $this->mockHandler->getLastRequest();
+        parse_str($lastRequest->getUri()->getQuery(), $queryParams);
+
+        $decodedWebhooks = json_decode(base64_decode($queryParams['webhooks']), true);
+
+        expect($decodedWebhooks)->toBe($webhooks);
+    });
+
+    it('uses default waitForFinish of 60 when not specified', function () {
+        $this->mockHandler->append(new Response(200, [], json_encode([
+            'data' => ['id' => 'run-123'],
+        ])));
+
+        $this->apifyClient->runActor('test-actor', ['url' => 'https://example.com']);
+
+        $lastRequest = $this->mockHandler->getLastRequest();
+        parse_str($lastRequest->getUri()->getQuery(), $queryParams);
+
+        expect($queryParams['waitForFinish'])->toBe('60');
+    });
+
+    it('does not include unknown options in query parameters', function () {
+        $this->mockHandler->append(new Response(200, [], json_encode([
+            'data' => ['id' => 'run-123'],
+        ])));
+
+        $options = [
+            'waitForFinish' => 60,
+            'unknownOption' => 'value',
+            'anotherUnknown' => 123,
+        ];
+
+        $this->apifyClient->runActor('test-actor', [], $options);
+
+        $lastRequest = $this->mockHandler->getLastRequest();
+        parse_str($lastRequest->getUri()->getQuery(), $queryParams);
+
+        expect($queryParams)->not->toHaveKey('unknownOption');
+        expect($queryParams)->not->toHaveKey('anotherUnknown');
+    });
+});
+
+describe('runActorSync', function () {
+    it('can run an actor synchronously and return JSON output', function () {
+        $output = ['result' => 'data', 'items' => [1, 2, 3]];
+
+        $this->mockHandler->append(new Response(200, [
+            'Content-Type' => 'application/json',
+        ], json_encode($output)));
+
+        $result = $this->apifyClient->runActorSync('test-actor', ['url' => 'https://example.com']);
+
+        expect($result)
+            ->toBeArray()
+            ->toHaveKey('result', 'data')
+            ->toHaveKey('items');
+    });
+
+    it('can return non-JSON output', function () {
+        $htmlOutput = '<html><body>Result</body></html>';
+
+        $this->mockHandler->append(new Response(200, [
+            'Content-Type' => 'text/html',
+        ], $htmlOutput));
+
+        $result = $this->apifyClient->runActorSync('test-actor', ['url' => 'https://example.com']);
+
+        expect($result)->toBe($htmlOutput);
+    });
+
+    it('sends input as JSON body', function () {
+        $this->mockHandler->append(new Response(200, [
+            'Content-Type' => 'application/json',
+        ], json_encode(['result' => 'ok'])));
+
+        $input = ['url' => 'https://example.com', 'maxPages' => 10];
+
+        $this->apifyClient->runActorSync('test-actor', $input);
+
+        $lastRequest = $this->mockHandler->getLastRequest();
+        $body = json_decode($lastRequest->getBody()->getContents(), true);
+
+        expect($body)->toBe($input);
+    });
+
+    it('calls the run-sync endpoint', function () {
+        $this->mockHandler->append(new Response(200, [
+            'Content-Type' => 'application/json',
+        ], json_encode(['result' => 'ok'])));
+
+        $this->apifyClient->runActorSync('my-actor', []);
+
+        $lastRequest = $this->mockHandler->getLastRequest();
+
+        expect($lastRequest->getUri()->getPath())->toBe('/v2/acts/my-actor/run-sync');
+    });
+
+    it('does not include waitForFinish in query params', function () {
+        $this->mockHandler->append(new Response(200, [
+            'Content-Type' => 'application/json',
+        ], json_encode(['result' => 'ok'])));
+
+        $this->apifyClient->runActorSync('test-actor', [], ['memory' => 1024]);
+
+        $lastRequest = $this->mockHandler->getLastRequest();
+        $query = $lastRequest->getUri()->getQuery();
+
+        expect($query)->not->toContain('waitForFinish');
+        expect($query)->toContain('memory=1024');
+    });
+
+    it('supports memory, build, and other options', function () {
+        $this->mockHandler->append(new Response(200, [
+            'Content-Type' => 'application/json',
+        ], json_encode(['result' => 'ok'])));
+
+        $options = [
+            'memory' => 2048,
+            'build' => 'latest',
+            'maxItems' => 500,
+        ];
+
+        $this->apifyClient->runActorSync('test-actor', [], $options);
+
+        $lastRequest = $this->mockHandler->getLastRequest();
+        parse_str($lastRequest->getUri()->getQuery(), $queryParams);
+
+        expect($queryParams['memory'])->toBe('2048');
+        expect($queryParams['build'])->toBe('latest');
+        expect($queryParams['maxItems'])->toBe('500');
+    });
+
+    it('throws exception on api error', function () {
+        $this->mockHandler->append(new Response(408, [], json_encode(['error' => 'Request timeout'])));
+
+        expect(fn () => $this->apifyClient->runActorSync('test-actor'))
+            ->toThrow(ApifyException::class, 'Failed to run actor synchronously');
+    });
+});
+
+describe('runActorSyncDataset', function () {
+    it('can run an actor and return dataset items', function () {
+        $items = [
+            ['title' => 'Item 1', 'price' => 10],
+            ['title' => 'Item 2', 'price' => 20],
+        ];
+
+        $this->mockHandler->append(new Response(200, [], json_encode($items)));
+
+        $result = $this->apifyClient->runActorSyncDataset('test-actor', ['url' => 'https://example.com']);
+
+        expect($result)
+            ->toBeArray()
+            ->toHaveCount(2)
+            ->and($result[0])
+            ->toHaveKey('title', 'Item 1');
+    });
+
+    it('calls the run-sync-get-dataset-items endpoint', function () {
+        $this->mockHandler->append(new Response(200, [], json_encode([])));
+
+        $this->apifyClient->runActorSyncDataset('my-actor', []);
+
+        $lastRequest = $this->mockHandler->getLastRequest();
+
+        expect($lastRequest->getUri()->getPath())->toBe('/v2/acts/my-actor/run-sync-get-dataset-items');
+    });
+
+    it('supports format option', function () {
+        $this->mockHandler->append(new Response(200, [], json_encode([])));
+
+        $this->apifyClient->runActorSyncDataset('test-actor', [], ['format' => 'csv']);
+
+        $lastRequest = $this->mockHandler->getLastRequest();
+        parse_str($lastRequest->getUri()->getQuery(), $queryParams);
+
+        expect($queryParams['format'])->toBe('csv');
+    });
+
+    it('supports fields option and joins them with comma', function () {
+        $this->mockHandler->append(new Response(200, [], json_encode([])));
+
+        $this->apifyClient->runActorSyncDataset('test-actor', [], ['fields' => ['title', 'price', 'url']]);
+
+        $lastRequest = $this->mockHandler->getLastRequest();
+        parse_str($lastRequest->getUri()->getQuery(), $queryParams);
+
+        expect($queryParams['fields'])->toBe('title,price,url');
+    });
+
+    it('supports pagination options', function () {
+        $this->mockHandler->append(new Response(200, [], json_encode([])));
+
+        $this->apifyClient->runActorSyncDataset('test-actor', [], [
+            'limit' => 50,
+            'offset' => 100,
+        ]);
+
+        $lastRequest = $this->mockHandler->getLastRequest();
+        parse_str($lastRequest->getUri()->getQuery(), $queryParams);
+
+        expect($queryParams['limit'])->toBe('50');
+        expect($queryParams['offset'])->toBe('100');
+    });
+
+    it('does not include waitForFinish in query params', function () {
+        $this->mockHandler->append(new Response(200, [], json_encode([])));
+
+        $this->apifyClient->runActorSyncDataset('test-actor', [], ['memory' => 1024]);
+
+        $lastRequest = $this->mockHandler->getLastRequest();
+        $query = $lastRequest->getUri()->getQuery();
+
+        expect($query)->not->toContain('waitForFinish');
+    });
+
+    it('throws exception on api error', function () {
+        $this->mockHandler->append(new Response(408, [], json_encode(['error' => 'Request timeout'])));
+
+        expect(fn () => $this->apifyClient->runActorSyncDataset('test-actor'))
+            ->toThrow(ApifyException::class, 'Failed to run actor synchronously');
     });
 });
 
@@ -112,11 +392,7 @@ describe('getDataset', function () {
     });
 
     it('throws exception when dataset not found', function () {
-        $this->mockHandler->append(new RequestException(
-            'Not Found',
-            new Request('GET', 'datasets/invalid/items'),
-            new Response(404, [], json_encode(['error' => 'Dataset not found']))
-        ));
+        $this->mockHandler->append(new Response(404, [], json_encode(['error' => 'Dataset not found'])));
 
         expect(fn () => $this->apifyClient->getDataset('invalid-dataset'))
             ->toThrow(ApifyException::class, 'Failed to get dataset');
@@ -152,11 +428,7 @@ describe('getKeyValueStore', function () {
     });
 
     it('throws exception when key not found', function () {
-        $this->mockHandler->append(new RequestException(
-            'Not Found',
-            new Request('GET', 'key-value-stores/store-123/records/missing-key'),
-            new Response(404)
-        ));
+        $this->mockHandler->append(new Response(404));
 
         expect(fn () => $this->apifyClient->getKeyValueStore('store-123', 'missing-key'))
             ->toThrow(ApifyException::class, 'Failed to get key-value store');
@@ -188,11 +460,7 @@ describe('setKeyValueStore', function () {
     });
 
     it('throws exception on set failure', function () {
-        $this->mockHandler->append(new RequestException(
-            'Bad Request',
-            new Request('PUT', 'key-value-stores/store-123/records/test-key'),
-            new Response(400)
-        ));
+        $this->mockHandler->append(new Response(400));
 
         expect(fn () => $this->apifyClient->setKeyValueStore('store-123', 'test-key', ['data' => 'value']))
             ->toThrow(ApifyException::class, 'Failed to set key-value store');
@@ -222,11 +490,7 @@ describe('getActorRun', function () {
     });
 
     it('throws exception when run not found', function () {
-        $this->mockHandler->append(new RequestException(
-            'Not Found',
-            new Request('GET', 'actor-runs/invalid-run'),
-            new Response(404)
-        ));
+        $this->mockHandler->append(new Response(404));
 
         expect(fn () => $this->apifyClient->getActorRun('invalid-run'))
             ->toThrow(ApifyException::class, 'Failed to get actor run');
@@ -254,11 +518,7 @@ describe('abortActorRun', function () {
     });
 
     it('throws exception when cannot abort run', function () {
-        $this->mockHandler->append(new RequestException(
-            'Bad Request',
-            new Request('POST', 'actor-runs/run-123/abort'),
-            new Response(400)
-        ));
+        $this->mockHandler->append(new Response(400));
 
         expect(fn () => $this->apifyClient->abortActorRun('run-123'))
             ->toThrow(ApifyException::class, 'Failed to abort actor run');
@@ -288,11 +548,7 @@ describe('getUser', function () {
     });
 
     it('throws exception on authentication error', function () {
-        $this->mockHandler->append(new RequestException(
-            'Unauthorized',
-            new Request('GET', 'users/me'),
-            new Response(401)
-        ));
+        $this->mockHandler->append(new Response(401));
 
         expect(fn () => $this->apifyClient->getUser())
             ->toThrow(ApifyException::class, 'Failed to get user info');
@@ -336,13 +592,57 @@ describe('listActors', function () {
     });
 
     it('throws exception on list error', function () {
-        $this->mockHandler->append(new RequestException(
-            'Server Error',
-            new Request('GET', 'acts'),
-            new Response(500)
-        ));
+        $this->mockHandler->append(new Response(500));
 
         expect(fn () => $this->apifyClient->listActors())
             ->toThrow(ApifyException::class, 'Failed to list actors');
     });
+});
+
+describe('request timeout', function () {
+    beforeEach(function () {
+        $this->clientWithTimeout = fn (mixed $timeout) => new ApifyClient($this->apiToken, [
+            'handler' => $this->handlerStack,
+            'timeout' => $timeout,
+        ]);
+        $this->mockHandler->append(new Response(200, ['Content-Type' => 'application/json'], '[]'));
+    });
+
+    it('accepts a numeric string, as env() returns', function () {
+        ($this->clientWithTimeout)('45')->getUser();
+
+        expect($this->mockHandler->getLastOptions()['timeout'])->toBe(45.0);
+    });
+
+    it('outlasts the time the API holds the connection', function (string $method, array $options, float $expected) {
+        ($this->clientWithTimeout)(30)->{$method}('test-actor', [], $options);
+
+        expect($this->mockHandler->getLastOptions()['timeout'])->toBe($expected);
+    })->with([
+        'runActor default wait' => ['runActor', [], 70.0],
+        'runActor without waiting' => ['runActor', ['waitForFinish' => 0], 30.0],
+        'runActorSync' => ['runActorSync', [], 310.0],
+        'runActorSyncDataset' => ['runActorSyncDataset', [], 310.0],
+    ]);
+
+    it('keeps a longer or unlimited configured timeout', function (int $configured) {
+        ($this->clientWithTimeout)($configured)->runActorSync('test-actor');
+
+        expect($this->mockHandler->getLastOptions()['timeout'])->toBe((float) $configured);
+    })->with(['longer' => 600, 'unlimited' => 0]);
+});
+
+it('sends empty actor input as a JSON object', function (string $method) {
+    $this->mockHandler->append(new Response(200, ['Content-Type' => 'application/json'], '[]'));
+
+    $this->apifyClient->{$method}('test-actor');
+
+    expect((string) $this->mockHandler->getLastRequest()->getBody())->toBe('{}');
+})->with(['runActor', 'runActorSync', 'runActorSyncDataset']);
+
+it('wraps network failures in ApifyException', function () {
+    $this->mockHandler->append(new ConnectException('Timed out', new Request('GET', 'users/me')));
+
+    expect(fn () => $this->apifyClient->getUser())
+        ->toThrow(ApifyException::class, 'Failed to get user info: Timed out');
 });

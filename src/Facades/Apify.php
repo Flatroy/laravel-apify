@@ -4,10 +4,13 @@ declare(strict_types=1);
 
 namespace Apify\Laravel\Facades;
 
+use Apify\Laravel\ApifyClient;
 use Illuminate\Support\Facades\Facade;
 
 /**
  * @method static array runActor(string $actorId, array $input = [], array $options = [])
+ * @method static mixed runActorSync(string $actorId, array $input = [], array $options = [])
+ * @method static array runActorSyncDataset(string $actorId, array $input = [], array $options = [])
  * @method static array getDataset(string $datasetId, array $options = [])
  * @method static mixed getKeyValueStore(string $storeId, string $key)
  * @method static bool setKeyValueStore(string $storeId, string $key, mixed $value, string $contentType = 'application/json')
@@ -16,7 +19,7 @@ use Illuminate\Support\Facades\Facade;
  * @method static array getUser()
  * @method static array listActors(array $options = [])
  *
- * @see \Apify\Laravel\ApifyClient
+ * @see ApifyClient
  */
 class Apify extends Facade
 {
