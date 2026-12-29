@@ -53,3 +53,27 @@ jobs:
 
       - name: Execute tests
         run: vendor/bin/pest --ci
+
+  code-quality:
+    runs-on: ubuntu-latest
+    name: PHPStan and Pint
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Setup PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: 8.5
+          extensions: dom, curl, libxml, mbstring, zip, fileinfo
+          coverage: none
+
+      - name: Install dependencies
+        run: composer update --prefer-dist --no-interaction
+
+      - name: Run PHPStan
+        run: composer analyse -- --no-progress
+
+      - name: Check code style
+        run: composer format -- --test
