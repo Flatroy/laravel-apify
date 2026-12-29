@@ -6,13 +6,20 @@ namespace Apify\Laravel;
 
 use GuzzleHttp\Client;
 use GuzzleHttp\Exception\GuzzleException;
-use GuzzleHttp\Exception\RequestException;
 
 class ApifyClient
 {
+    private const DEFAULT_WAIT_FOR_FINISH_SECONDS = 60;
+
+    private const SYNC_RUN_LIMIT_SECONDS = 300;
+
+    private const TIMEOUT_MARGIN_SECONDS = 10;
+
     protected Client $client;
 
     protected string $apiToken;
+
+    protected float $timeout;
 
     protected string $baseUri = 'https://api.apify.com/v2/';
 
@@ -30,13 +37,19 @@ class ApifyClient
             'timeout' => 30,
         ];
 
-        $this->client = new Client(array_merge($defaultOptions, $options));
+        $clientOptions = array_merge($defaultOptions, $options);
+
+        // Guzzle 8 rejects numeric strings, which is what env() returns.
+        $this->timeout = (float) $clientOptions['timeout'];
+        $clientOptions['timeout'] = $this->timeout;
+
+        $this->client = new Client($clientOptions);
     }
 
     /**
      * Run an actor on the Apify platform.
      *
-     * @param  string  $actorId  The ID or name of the actor (e.g., "apify/web-scraper")
+     * @param  string  $actorId  The ID or name of the actor (e.g., "apify~web-scraper")
      * @param  array<string, mixed>  $input  The input data for the actor
      * @param  array{
      *     waitForFinish?: int,
@@ -48,7 +61,7 @@ class ApifyClient
      *     maxTotalChargeUsd?: float
      * }  $options  Query parameters for the API call
      *
-     * @throws ApifyException|GuzzleException
+     * @throws ApifyException
      */
     public function runActor(string $actorId, array $input = [], array $options = []): array
     {
@@ -57,11 +70,12 @@ class ApifyClient
 
         try {
             $response = $this->client->post($endpoint, [
-                'json' => $input,
+                'json' => $this->toJsonObject($input),
+                'timeout' => $this->timeoutForWait((int) $queryParams['waitForFinish']),
             ]);
 
             return json_decode($response->getBody()->getContents(), true);
-        } catch (RequestException $e) {
+        } catch (GuzzleException $e) {
             throw new ApifyException('Failed to run actor: '.$e->getMessage(), $e->getCode(), $e);
         }
     }
@@ -73,7 +87,7 @@ class ApifyClient
      * from the actor's default key-value store. Use this for actors that complete
      * in under 5 minutes. If the run exceeds 300 seconds, a 408 timeout error will be thrown.
      *
-     * @param  string  $actorId  The ID or name of the actor (e.g., "apify/web-scraper")
+     * @param  string  $actorId  The ID or name of the actor (e.g., "apify~web-scraper")
      * @param  array<string, mixed>  $input  The input data for the actor
      * @param  array{
      *     timeout?: int,
@@ -85,7 +99,7 @@ class ApifyClient
      * }  $options  Query parameters for the API call
      * @return mixed The OUTPUT record from the actor's default key-value store
      *
-     * @throws ApifyException|GuzzleException
+     * @throws ApifyException
      */
     public function runActorSync(string $actorId, array $input = [], array $options = []): mixed
     {
@@ -98,7 +112,8 @@ class ApifyClient
 
         try {
             $response = $this->client->post($endpoint, [
-                'json' => $input,
+                'json' => $this->toJsonObject($input),
+                'timeout' => $this->timeoutForWait(self::SYNC_RUN_LIMIT_SECONDS),
             ]);
 
             $contentType = $response->getHeader('Content-Type')[0] ?? '';
@@ -108,7 +123,7 @@ class ApifyClient
             }
 
             return $response->getBody()->getContents();
-        } catch (RequestException $e) {
+        } catch (GuzzleException $e) {
             throw new ApifyException('Failed to run actor synchronously: '.$e->getMessage(), $e->getCode(), $e);
         }
     }
@@ -121,7 +136,7 @@ class ApifyClient
      * 5 minutes and store results in a dataset. If the run exceeds 300 seconds,
      * a 408 timeout error will be thrown.
      *
-     * @param  string  $actorId  The ID or name of the actor (e.g., "apify/web-scraper")
+     * @param  string  $actorId  The ID or name of the actor (e.g., "apify~web-scraper")
      * @param  array<string, mixed>  $input  The input data for the actor
      * @param  array{
      *     timeout?: int,
@@ -137,7 +152,7 @@ class ApifyClient
      * }  $options  Query parameters for the API call
      * @return array<mixed> The dataset items
      *
-     * @throws ApifyException|GuzzleException
+     * @throws ApifyException
      */
     public function runActorSyncDataset(string $actorId, array $input = [], array $options = []): array
     {
@@ -165,13 +180,35 @@ class ApifyClient
 
         try {
             $response = $this->client->post($endpoint, [
-                'json' => $input,
+                'json' => $this->toJsonObject($input),
+                'timeout' => $this->timeoutForWait(self::SYNC_RUN_LIMIT_SECONDS),
             ]);
 
             return json_decode($response->getBody()->getContents(), true);
-        } catch (RequestException $e) {
+        } catch (GuzzleException $e) {
             throw new ApifyException('Failed to run actor synchronously: '.$e->getMessage(), $e->getCode(), $e);
         }
+    }
+
+    /**
+     * Keep the connection open for as long as the API holds it, unless a longer timeout is configured.
+     */
+    private function timeoutForWait(int $waitSeconds): float
+    {
+        $hasNoLimit = $this->timeout === 0.0;
+
+        return $hasNoLimit ? $this->timeout : max($this->timeout, (float) $waitSeconds + self::TIMEOUT_MARGIN_SECONDS);
+    }
+
+    /**
+     * Actor input must be a JSON object, but PHP encodes an empty array as a JSON list.
+     *
+     * @param  array<string, mixed>  $input
+     * @return array<string, mixed>|\stdClass
+     */
+    private function toJsonObject(array $input): array|\stdClass
+    {
+        return $input ?: new \stdClass;
     }
 
     /**
@@ -205,7 +242,7 @@ class ApifyClient
         }
 
         if ($includeWaitForFinish) {
-            $params['waitForFinish'] ??= 60;
+            $params['waitForFinish'] ??= self::DEFAULT_WAIT_FOR_FINISH_SECONDS;
         }
 
         return $params;
@@ -228,7 +265,7 @@ class ApifyClient
             ]);
 
             return json_decode($response->getBody()->getContents(), true);
-        } catch (RequestException $e) {
+        } catch (GuzzleException $e) {
             throw new ApifyException('Failed to get dataset: '.$e->getMessage(), $e->getCode(), $e);
         }
     }
@@ -246,7 +283,7 @@ class ApifyClient
             }
 
             return $response->getBody()->getContents();
-        } catch (RequestException $e) {
+        } catch (GuzzleException $e) {
             throw new ApifyException('Failed to get key-value store: '.$e->getMessage(), $e->getCode(), $e);
         }
     }
@@ -275,7 +312,7 @@ class ApifyClient
             $response = $this->client->put($endpoint, $options);
 
             return $response->getStatusCode() === 201;
-        } catch (RequestException $e) {
+        } catch (GuzzleException $e) {
             throw new ApifyException('Failed to set key-value store: '.$e->getMessage(), $e->getCode(), $e);
         }
     }
@@ -288,7 +325,7 @@ class ApifyClient
             $response = $this->client->get($endpoint);
 
             return json_decode($response->getBody()->getContents(), true);
-        } catch (RequestException $e) {
+        } catch (GuzzleException $e) {
             throw new ApifyException('Failed to get actor run: '.$e->getMessage(), $e->getCode(), $e);
         }
     }
@@ -301,7 +338,7 @@ class ApifyClient
             $response = $this->client->post($endpoint);
 
             return json_decode($response->getBody()->getContents(), true);
-        } catch (RequestException $e) {
+        } catch (GuzzleException $e) {
             throw new ApifyException('Failed to abort actor run: '.$e->getMessage(), $e->getCode(), $e);
         }
     }
@@ -314,7 +351,7 @@ class ApifyClient
             $response = $this->client->get($endpoint);
 
             return json_decode($response->getBody()->getContents(), true);
-        } catch (RequestException $e) {
+        } catch (GuzzleException $e) {
             throw new ApifyException('Failed to get user info: '.$e->getMessage(), $e->getCode(), $e);
         }
     }
@@ -335,7 +372,7 @@ class ApifyClient
             ]);
 
             return json_decode($response->getBody()->getContents(), true);
-        } catch (RequestException $e) {
+        } catch (GuzzleException $e) {
             throw new ApifyException('Failed to list actors: '.$e->getMessage(), $e->getCode(), $e);
         }
     }

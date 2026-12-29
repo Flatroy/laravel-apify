@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Apify\Laravel\Facades;
 
+use Apify\Laravel\ApifyClient;
 use Illuminate\Support\Facades\Facade;
 
 /**
@@ -18,7 +19,7 @@ use Illuminate\Support\Facades\Facade;
  * @method static array getUser()
  * @method static array listActors(array $options = [])
  *
- * @see \Apify\Laravel\ApifyClient
+ * @see ApifyClient
  */
 class Apify extends Facade
 {

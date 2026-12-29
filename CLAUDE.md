@@ -33,7 +33,7 @@ This is a **Laravel package** that provides integration with the Apify web scrap
 - Main HTTP client using Guzzle for Apify API communication
 - Framework-agnostic design - does NOT use Laravel facades
 - Handles authentication, request formatting, and error handling
-- Methods: `runActor()`, `getDataset()`, `getKeyValueStore()`, `setKeyValueStore()`, `getActorRun()`, `abortActorRun()`, `getUser()`, `listActors()`
+- Methods: `runActor()`, `runActorSync()`, `runActorSyncDataset()`, `getDataset()`, `getKeyValueStore()`, `setKeyValueStore()`, `getActorRun()`, `abortActorRun()`, `getUser()`, `listActors()`
 
 **ApifyServiceProvider** (`src/ApifyServiceProvider.php`) 
 - Registers ApifyClient as singleton in Laravel container
@@ -76,8 +76,9 @@ Uses **Pest PHP** with comprehensive test coverage:
 - ApifyClient is intentionally not final (can be extended)
 
 **Multi-Version Support**:
-- PHP 8.2+
-- Laravel 10.x, 11.x, 12.x
+- PHP 8.2 to 8.6
+- Laravel 12.x, 13.x (13.x needs PHP 8.3+)
+- Guzzle 7.x, 8.x
 - Tested on Ubuntu and Windows in CI
 
 ### Key Dependencies

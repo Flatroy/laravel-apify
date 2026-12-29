@@ -2,7 +2,7 @@
 
 use Apify\Laravel\ApifyClient;
 use Apify\Laravel\ApifyException;
-use GuzzleHttp\Exception\RequestException;
+use GuzzleHttp\Exception\ConnectException;
 use GuzzleHttp\Handler\MockHandler;
 use GuzzleHttp\HandlerStack;
 use GuzzleHttp\Psr7\Request;
@@ -67,11 +67,7 @@ describe('runActor', function () {
     });
 
     it('throws exception on api error', function () {
-        $this->mockHandler->append(new RequestException(
-            'API Error',
-            new Request('POST', 'acts/test-actor/runs'),
-            new Response(400, [], json_encode(['error' => 'Invalid input']))
-        ));
+        $this->mockHandler->append(new Response(400, [], json_encode(['error' => 'Invalid input'])));
 
         expect(fn () => $this->apifyClient->runActor('invalid-actor'))
             ->toThrow(ApifyException::class, 'Failed to run actor');
@@ -271,11 +267,7 @@ describe('runActorSync', function () {
     });
 
     it('throws exception on api error', function () {
-        $this->mockHandler->append(new RequestException(
-            'Timeout',
-            new Request('POST', 'acts/test-actor/run-sync'),
-            new Response(408, [], json_encode(['error' => 'Request timeout']))
-        ));
+        $this->mockHandler->append(new Response(408, [], json_encode(['error' => 'Request timeout'])));
 
         expect(fn () => $this->apifyClient->runActorSync('test-actor'))
             ->toThrow(ApifyException::class, 'Failed to run actor synchronously');
@@ -359,11 +351,7 @@ describe('runActorSyncDataset', function () {
     });
 
     it('throws exception on api error', function () {
-        $this->mockHandler->append(new RequestException(
-            'Timeout',
-            new Request('POST', 'acts/test-actor/run-sync-get-dataset-items'),
-            new Response(408, [], json_encode(['error' => 'Request timeout']))
-        ));
+        $this->mockHandler->append(new Response(408, [], json_encode(['error' => 'Request timeout'])));
 
         expect(fn () => $this->apifyClient->runActorSyncDataset('test-actor'))
             ->toThrow(ApifyException::class, 'Failed to run actor synchronously');
@@ -404,11 +392,7 @@ describe('getDataset', function () {
     });
 
     it('throws exception when dataset not found', function () {
-        $this->mockHandler->append(new RequestException(
-            'Not Found',
-            new Request('GET', 'datasets/invalid/items'),
-            new Response(404, [], json_encode(['error' => 'Dataset not found']))
-        ));
+        $this->mockHandler->append(new Response(404, [], json_encode(['error' => 'Dataset not found'])));
 
         expect(fn () => $this->apifyClient->getDataset('invalid-dataset'))
             ->toThrow(ApifyException::class, 'Failed to get dataset');
@@ -444,11 +428,7 @@ describe('getKeyValueStore', function () {
     });
 
     it('throws exception when key not found', function () {
-        $this->mockHandler->append(new RequestException(
-            'Not Found',
-            new Request('GET', 'key-value-stores/store-123/records/missing-key'),
-            new Response(404)
-        ));
+        $this->mockHandler->append(new Response(404));
 
         expect(fn () => $this->apifyClient->getKeyValueStore('store-123', 'missing-key'))
             ->toThrow(ApifyException::class, 'Failed to get key-value store');
@@ -480,11 +460,7 @@ describe('setKeyValueStore', function () {
     });
 
     it('throws exception on set failure', function () {
-        $this->mockHandler->append(new RequestException(
-            'Bad Request',
-            new Request('PUT', 'key-value-stores/store-123/records/test-key'),
-            new Response(400)
-        ));
+        $this->mockHandler->append(new Response(400));
 
         expect(fn () => $this->apifyClient->setKeyValueStore('store-123', 'test-key', ['data' => 'value']))
             ->toThrow(ApifyException::class, 'Failed to set key-value store');
@@ -514,11 +490,7 @@ describe('getActorRun', function () {
     });
 
     it('throws exception when run not found', function () {
-        $this->mockHandler->append(new RequestException(
-            'Not Found',
-            new Request('GET', 'actor-runs/invalid-run'),
-            new Response(404)
-        ));
+        $this->mockHandler->append(new Response(404));
 
         expect(fn () => $this->apifyClient->getActorRun('invalid-run'))
             ->toThrow(ApifyException::class, 'Failed to get actor run');
@@ -546,11 +518,7 @@ describe('abortActorRun', function () {
     });
 
     it('throws exception when cannot abort run', function () {
-        $this->mockHandler->append(new RequestException(
-            'Bad Request',
-            new Request('POST', 'actor-runs/run-123/abort'),
-            new Response(400)
-        ));
+        $this->mockHandler->append(new Response(400));
 
         expect(fn () => $this->apifyClient->abortActorRun('run-123'))
             ->toThrow(ApifyException::class, 'Failed to abort actor run');
@@ -580,11 +548,7 @@ describe('getUser', function () {
     });
 
     it('throws exception on authentication error', function () {
-        $this->mockHandler->append(new RequestException(
-            'Unauthorized',
-            new Request('GET', 'users/me'),
-            new Response(401)
-        ));
+        $this->mockHandler->append(new Response(401));
 
         expect(fn () => $this->apifyClient->getUser())
             ->toThrow(ApifyException::class, 'Failed to get user info');
@@ -628,13 +592,57 @@ describe('listActors', function () {
     });
 
     it('throws exception on list error', function () {
-        $this->mockHandler->append(new RequestException(
-            'Server Error',
-            new Request('GET', 'acts'),
-            new Response(500)
-        ));
+        $this->mockHandler->append(new Response(500));
 
         expect(fn () => $this->apifyClient->listActors())
             ->toThrow(ApifyException::class, 'Failed to list actors');
     });
+});
+
+describe('request timeout', function () {
+    beforeEach(function () {
+        $this->clientWithTimeout = fn (mixed $timeout) => new ApifyClient($this->apiToken, [
+            'handler' => $this->handlerStack,
+            'timeout' => $timeout,
+        ]);
+        $this->mockHandler->append(new Response(200, ['Content-Type' => 'application/json'], '[]'));
+    });
+
+    it('accepts a numeric string, as env() returns', function () {
+        ($this->clientWithTimeout)('45')->getUser();
+
+        expect($this->mockHandler->getLastOptions()['timeout'])->toBe(45.0);
+    });
+
+    it('outlasts the time the API holds the connection', function (string $method, array $options, float $expected) {
+        ($this->clientWithTimeout)(30)->{$method}('test-actor', [], $options);
+
+        expect($this->mockHandler->getLastOptions()['timeout'])->toBe($expected);
+    })->with([
+        'runActor default wait' => ['runActor', [], 70.0],
+        'runActor without waiting' => ['runActor', ['waitForFinish' => 0], 30.0],
+        'runActorSync' => ['runActorSync', [], 310.0],
+        'runActorSyncDataset' => ['runActorSyncDataset', [], 310.0],
+    ]);
+
+    it('keeps a longer or unlimited configured timeout', function (int $configured) {
+        ($this->clientWithTimeout)($configured)->runActorSync('test-actor');
+
+        expect($this->mockHandler->getLastOptions()['timeout'])->toBe((float) $configured);
+    })->with(['longer' => 600, 'unlimited' => 0]);
+});
+
+it('sends empty actor input as a JSON object', function (string $method) {
+    $this->mockHandler->append(new Response(200, ['Content-Type' => 'application/json'], '[]'));
+
+    $this->apifyClient->{$method}('test-actor');
+
+    expect((string) $this->mockHandler->getLastRequest()->getBody())->toBe('{}');
+})->with(['runActor', 'runActorSync', 'runActorSyncDataset']);
+
+it('wraps network failures in ApifyException', function () {
+    $this->mockHandler->append(new ConnectException('Timed out', new Request('GET', 'users/me')));
+
+    expect(fn () => $this->apifyClient->getUser())
+        ->toThrow(ApifyException::class, 'Failed to get user info: Timed out');
 });
