@@ -55,7 +55,6 @@ The package uses `config/apify.php` with:
 - `api_token`: Apify API token (from APIFY_API_TOKEN env)
 - `timeout`: Request timeout (default: 30s)
 - `base_uri`: API endpoint (default: https://api.apify.com/v2/)
-- `default_actor_options`, `webhook_url` and `webhook_events`: present in the file, but not read by any code
 
 ### Testing Framework
 

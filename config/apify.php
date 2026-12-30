@@ -32,34 +32,4 @@ return [
     |
     */
     'timeout' => env('APIFY_TIMEOUT', 30),
-
-    /*
-    |--------------------------------------------------------------------------
-    | Default Actor Options
-    |--------------------------------------------------------------------------
-    |
-    | Default options for running actors. These can be overridden when calling
-    | the runActor method.
-    |
-    */
-    'default_actor_options' => [
-        'waitForFinish' => 60, // seconds
-        'memory' => 256, // MB
-    ],
-
-    /*
-    |--------------------------------------------------------------------------
-    | Webhook Configuration
-    |--------------------------------------------------------------------------
-    |
-    | Configuration for webhooks. Set webhook_url to receive notifications
-    | when your actors finish running.
-    |
-    */
-    'webhook_url' => env('APIFY_WEBHOOK_URL'),
-    'webhook_events' => [
-        'ACTOR.RUN.SUCCEEDED',
-        'ACTOR.RUN.FAILED',
-        'ACTOR.RUN.ABORTED',
-    ],
 ];
