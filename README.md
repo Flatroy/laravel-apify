@@ -256,8 +256,6 @@ try {
 
 `timeout` limits each API request. Calls that wait for an actor run stay open longer when they need to.
 
-The file also contains `default_actor_options`, `webhook_url` and `webhook_events`. The package does not use them yet, so pass these options with each call.
-
 ## Testing
 
 ```bash
