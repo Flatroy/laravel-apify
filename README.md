@@ -223,6 +223,13 @@ $actors = Apify::listActors([
 ]);
 ```
 
+### Account
+
+```php
+// Get the account that owns the API token
+$user = Apify::getUser();
+```
+
 ## Error Handling
 
 The package throws `ApifyException` for API errors and network failures, such as timeouts:
