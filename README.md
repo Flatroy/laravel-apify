@@ -1,5 +1,9 @@
 # Laravel Apify Package
 
+[![Latest Version](https://img.shields.io/packagist/v/flatroy/laravel-apify.svg)](https://packagist.org/packages/flatroy/laravel-apify)
+[![Tests](https://github.com/Flatroy/laravel-apify/actions/workflows/run-tests.yml/badge.svg?branch=main)](https://github.com/Flatroy/laravel-apify/actions/workflows/run-tests.yml)
+[![License](https://img.shields.io/packagist/l/flatroy/laravel-apify.svg)](LICENSE)
+
 A Laravel package for integrating with the [Apify](https://apify.com) web scraping and automation platform.
 
 ## Requirements
@@ -20,12 +24,6 @@ The package will automatically register its service provider and facade.
 
 ## Configuration
 
-Publish the configuration file:
-
-```bash
-php artisan vendor:publish --tag=apify-config
-```
-
 Add your Apify API token to your `.env` file:
 
 ```env
@@ -34,26 +32,33 @@ APIFY_API_TOKEN=your_apify_api_token_here
 
 You can find your API token in your [Apify account settings](https://console.apify.com/settings/integrations).
 
+To change other settings, publish the configuration file:
+
+```bash
+php artisan vendor:publish --tag=apify-config
+```
+
 ## Usage
 
-### Using the Facade
+### Quick Start
+
+Run an actor, wait for it, and read its results:
 
 ```php
 use Apify\Laravel\Facades\Apify;
 
-// Run an actor
-$result = Apify::runActor('actor-id', [
-    'url' => 'https://example.com'
-], [
-    'waitForFinish' => 60
+$items = Apify::runActorSyncDataset('apify~website-content-crawler', [
+    'startUrls' => [['url' => 'https://example.com']],
+    'maxCrawlPages' => 1,
+    'proxyConfiguration' => ['useApifyProxy' => true],
 ]);
 
-// Get dataset results
-$data = Apify::getDataset('dataset-id');
-
-// Get user information
-$user = Apify::getUser();
+foreach ($items as $item) {
+    echo $item['url'];
+}
 ```
+
+Write actor names with a tilde: `apify~web-scraper`, not `apify/web-scraper`. An actor ID also works. Each actor has its own input fields, which are listed on its page in the [Apify Store](https://apify.com/store).
 
 ### Using Dependency Injection
 
@@ -68,8 +73,9 @@ class ScrapingService
 
     public function scrapeWebsite(string $url): array
     {
-        return $this->apify->runActor('apify~web-scraper', [
-            'url' => $url
+        return $this->apify->runActorSyncDataset('apify~website-content-crawler', [
+            'startUrls' => [['url' => $url]],
+            'proxyConfiguration' => ['useApifyProxy' => true],
         ]);
     }
 }
@@ -80,15 +86,60 @@ class ScrapingService
 ### Running Actors
 
 ```php
-// Run an actor and wait for completion (returns run metadata)
-$result = Apify::runActor('actor-id', $input, [
-    'waitForFinish' => 60, // seconds
+// Start a run and wait up to 60 seconds for it to finish
+$run = Apify::runActor('actor-id', $input, [
+    'waitForFinish' => 60, // seconds, 60 is the default and the API maximum
     'memory' => 512,       // MB
 ]);
 
-// Run without waiting
-$result = Apify::runActor('actor-id', $input, [
+$run['data']['status'];           // for example SUCCEEDED or RUNNING
+$run['data']['defaultDatasetId']; // pass this to getDataset()
+
+// Start a run without waiting
+$run = Apify::runActor('actor-id', $input, [
     'waitForFinish' => 0
+]);
+```
+
+`runActor()` can return before the run has finished, so check the status before you read the results. For a longer run, poll it, preferably in a queued job:
+
+```php
+$run = Apify::runActor('actor-id', $input, ['waitForFinish' => 0]);
+
+while (in_array($run['data']['status'], ['READY', 'RUNNING'], true)) {
+    sleep(10);
+    $run = Apify::getActorRun($run['data']['id']);
+}
+
+if ($run['data']['status'] === 'SUCCEEDED') {
+    $items = Apify::getDataset($run['data']['defaultDatasetId']);
+}
+```
+
+These options work with `runActor()`, `runActorSync()` and `runActorSyncDataset()`:
+
+| Option | Meaning |
+|---|---|
+| `timeout` | Time limit for the run, in seconds |
+| `memory` | Memory for the run, in MB |
+| `build` | Actor build to run, for example `latest` |
+| `maxItems` | Maximum number of items to pay for (pay-per-result actors) |
+| `maxTotalChargeUsd` | Maximum total cost of the run, in USD |
+| `webhooks` | Webhooks for this run, see below |
+
+`waitForFinish` works with `runActor()` only.
+
+### Webhooks
+
+Instead of polling, let Apify call your app when the run ends:
+
+```php
+Apify::runActor('actor-id', $input, [
+    'waitForFinish' => 0,
+    'webhooks' => [[
+        'eventTypes' => ['ACTOR.RUN.SUCCEEDED', 'ACTOR.RUN.FAILED', 'ACTOR.RUN.ABORTED', 'ACTOR.RUN.TIMED_OUT'],
+        'requestUrl' => 'https://your-app.com/webhooks/apify',
+    ]],
 ]);
 ```
 
@@ -159,10 +210,10 @@ $result = Apify::abortActorRun('run-id');
 ### Listing Actors
 
 ```php
-// List all available actors
+// List the actors you created or used
 $actors = Apify::listActors();
 
-// List only your actors
+// List only the actors you created
 $myActors = Apify::listActors(['my' => true]);
 
 // Paginated listing
@@ -170,6 +221,13 @@ $actors = Apify::listActors([
     'limit' => 50,
     'offset' => 100
 ]);
+```
+
+### Account
+
+```php
+// Get the account that owns the API token
+$user = Apify::getUser();
 ```
 
 ## Error Handling
@@ -186,31 +244,36 @@ try {
 }
 ```
 
+`$e->getCode()` is the HTTP status, for example `401` for a bad token. It is `0` when Apify sent no response.
+
 ## Configuration Options
 
-The configuration file (`config/apify.php`) includes:
+| Key | Environment variable | Default |
+|---|---|---|
+| `api_token` | `APIFY_API_TOKEN` | none, required |
+| `timeout` | `APIFY_TIMEOUT` | `30` seconds |
+| `base_uri` | `APIFY_BASE_URI` | `https://api.apify.com/v2/` |
 
-- `api_token`: Your Apify API token
-- `base_uri`: API base URL (default: https://api.apify.com/v2/)
-- `timeout`: Request timeout in seconds (default: 30). Calls that wait for an actor run stay open longer when they need to
-- `default_actor_options`: Default options for running actors
-- `webhook_url`: URL for webhook notifications
-- `webhook_events`: Events to receive webhooks for
+`timeout` limits each API request. Calls that wait for an actor run stay open longer when they need to.
+
+The file also contains `default_actor_options`, `webhook_url` and `webhook_events`. The package does not use them yet, so pass these options with each call.
 
 ## Testing
 
 ```bash
 composer test
+composer analyse
+composer format
 ```
-
-## License
-
-The MIT License (MIT). Please see [License File](LICENSE.md) for more information.
 
 ## Contributing
 
-Please see [CONTRIBUTING.md](CONTRIBUTING.md) for details.
+Issues and pull requests are welcome on [GitHub](https://github.com/Flatroy/laravel-apify). Run the three commands above before you open a pull request.
 
 ## Security
 
-If you discover any security related issues, please email security@apify.com instead of using the issue tracker.
+Please [report security problems privately](https://github.com/Flatroy/laravel-apify/security/advisories/new), not in a public issue.
+
+## License
+
+The MIT License (MIT). See the [license file](LICENSE).
